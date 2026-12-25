@@ -1,0 +1,73 @@
+<!doctype html><meta charset="utf-8"><title>Bulk Renamer</title>
+<style>
+body{font:14px system-ui;max-width:1000px;margin:24px auto;padding:0 12px}
+input,select,textarea{font:inherit;padding:4px}
+table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccc;padding:4px;text-align:left}
+.ok{color:#080}.skip{color:#a60}.error{color:#c00}
+button{padding:6px 14px;margin:4px 4px 4px 0}
+code{background:#eee;padding:1px 4px}
+</style>
+<h2>Bulk Renamer</h2>
+<h3>0. 루트 폴더 선택</h3>
+<p>마운트된 최상위: <code>{{root}}</code> — 아래에서 작업할 최상단 폴더를 클릭해 고르세요. 규칙의 폴더 경로는 이 루트 기준입니다.</p>
+<div>현재 위치: <b id=cur>/</b> <button onclick="go('..')">↑ 상위</button> <button onclick="pick()">이 폴더를 루트로 지정</button>
+ → 지정된 루트: <code id=rootv>/</code></div>
+<div id=dirs style="border:1px solid #ccc;max-height:160px;overflow:auto;margin:6px 0"></div>
+
+<h3>1. 경로 목록 txt</h3>
+<input type=file id=file accept=".txt"> 
+<textarea id=text rows=6 style="width:100%" placeholder="한 줄에 파일 경로 하나. 파일을 고르면 여기에 채워집니다"></textarea>
+<p>txt 경로 앞부분 제거(prefix): <input id=pf size=34 placeholder="예) /path/to/files  또는  /Volumes/files">
+ → 제거 후 나머지가 루트 기준 경로가 됩니다.</p>
+
+<h3>2. 폴더별 규칙 (가장 긴 폴더 경로가 우선, 하위폴더 포함)</h3>
+<table id=rules><tr><th>루트 기준 폴더</th><th>방식</th><th>양식 / 길이</th><th>시작번호</th><th></th></tr></table>
+<button onclick="addRule()">+ 규칙 추가</button>
+<p>양식 토큰: <code>{name}</code> 원래이름 <code>{cho}</code> 원래이름의 초성(한글만 ㄱㄴㄷ으로, 나머지는 유지) <code>{parent}</code> 폴더명 <code>{n}</code> / <code>{n:03}</code> 순번 <code>{date}</code> <code>{rand:8}</code> <code>{uuid}</code> — 확장자는 자동 유지.<br>
+예: <code>{parent}_{n:03}</code> → <code>2_001.mp4</code> / <code>{cho}</code> → <code>가나다.mp4</code>가 <code>ㄱㄴㄷ.mp4</code></p>
+폴더 처리: <select id=dm><option value=skip>변경 안 함 (로그만)</option><option value=rename>폴더 이름도 변경 (같은 규칙 적용, 규칙은 상위 폴더 기준)</option></select><br>이름 충돌 시: <select id=oc><option value=suffix>_1,_2 붙임</option><option value=skip>건너뜀</option></select>
+
+<h3>3. 실행</h3>
+<button onclick="run('preview')">미리보기</button>
+<button onclick="if(confirm('실제로 이름을 변경합니다. 진행?'))run('apply')">적용</button>
+<div id=out></div>
+
+<h3>되돌리기</h3>
+<select id=batch></select> <button onclick="undo()">선택한 작업 되돌리기</button> <span id=undoMsg></span>
+
+<script>
+const $=id=>document.getElementById(id);
+function addRule(f='',m='template',t='{parent}_{n:03}',s=1){
+ const tr=document.createElement('tr');
+ tr.innerHTML=`<td><input class=f value="${f}" placeholder="/1/2 (비우면 전체)"></td>
+ <td><select class=m><option value=template>양식</option><option value=random>랜덤</option><option value=keep>변경 안 함</option></select></td>
+ <td><input class=t value="${t}" size=30></td><td><input class=s type=number value=${s} style="width:70px"></td>
+ <td><button onclick="this.closest('tr').remove()">x</button></td>`;
+ tr.querySelector('.m').value=m;$('rules').appendChild(tr);}
+addRule('/1/2','template','A_{n:03}');addRule('/1/3','random','12');
+$('file').onchange=async e=>{$('text').value=await e.target.files[0].text()};
+function body(){
+ const rules=[...document.querySelectorAll('#rules tr')].slice(1).map(tr=>{
+  const m=tr.querySelector('.m').value,t=tr.querySelector('.t').value;
+  return{folder:tr.querySelector('.f').value,mode:m,template:t,length:m=='random'?t:12,start:tr.querySelector('.s').value}});
+ return JSON.stringify({text:$('text').value,rules,prefix_from:$('pf').value.trim(),on_conflict:$('oc').value,root:$('rootv').textContent,dirs_mode:$('dm').value});}
+async function run(kind){
+ $('out').innerHTML='처리 중...';
+ const r=await (await fetch('/api/'+kind,{method:'POST',headers:{'Content-Type':'application/json'},body:body()})).json();
+ if(kind=='apply'){$('out').innerHTML=`<b>${r.renamed}개 변경 완료</b> (작업 ${r.batch})`+(r.errors.length?'<pre>'+r.errors.join('\n')+'</pre>':'')+dirLog(r.dirs);loadBatches();return;}
+ $('out').innerHTML='<table><tr><th>원본</th><th>결과</th><th>상태</th></tr>'+r.items.map(i=>
+  `<tr><td>${i.isdir?'📁 ':''}${i.src}</td><td>${i.new||''}</td><td class=${i.status}>${i.status} ${i.msg||''}</td></tr>`).join('')+'</table>'+dirLog(r.items.filter(i=>i.status=='dir').map(i=>i.src));}
+function dirLog(d){return d.length?`<h4>폴더라서 변경하지 않은 항목 (${d.length}개)</h4><pre style="background:#fff7e0;padding:8px;max-height:240px;overflow:auto">${d.join('\n')}</pre>`:'';}
+async function loadBatches(){const b=await (await fetch('/api/batches')).json();$('batch').innerHTML=b.map(x=>`<option>${x}</option>`).join('');}
+async function undo(){const r=await (await fetch('/api/undo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({batch:$('batch').value})})).json();
+ $('undoMsg').textContent=`${r.restored}개 복원`+(r.errors.length?' / 오류: '+r.errors.join('; '):'');loadBatches();}
+loadBatches();
+let cwd='/';
+async function go(d){
+ let p=d=='..'?cwd.replace(/\/[^\/]*$/,'')||'/':(d=='/'?'/':(cwd=='/'?'':cwd)+'/'+d);
+ const r=await fetch('/api/browse?p='+encodeURIComponent(p));if(!r.ok)return;
+ const j=await r.json();cwd=j.path;$('cur').textContent=cwd;
+ $('dirs').innerHTML=j.dirs.map(x=>`<div style="cursor:pointer;padding:2px 6px" onclick="go(this.dataset.d)" data-d="${x.replace(/"/g,'&quot;')}">📁 ${x}</div>`).join('')||'<i>하위 폴더 없음</i>';}
+function pick(){$('rootv').textContent=cwd;}
+go('/');
+</script>

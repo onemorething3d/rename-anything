@@ -1,0 +1,11 @@
+services:
+  rename-anything:
+    build: .
+    container_name: rename-anything
+    ports:
+      - "8090:8080"
+    volumes:
+      # 왼쪽 = 접근 허용할 상위 폴더 (실제 작업 루트는 웹 화면에서 선택)
+      - /path/to/your/files:/data
+      - ./logs:/logs
+    restart: unless-stopped
